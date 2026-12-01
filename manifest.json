@@ -1,0 +1,26 @@
+{
+  "name": "مواصلاتي - متابعة اشتراك المواصلات",
+  "short_name": "مواصلاتي",
+  "description": "تسجيل ومتابعة رحلات المونوريل والمترو والميكروباص",
+  "lang": "ar",
+  "dir": "rtl",
+  "start_url": "./index.html",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#f1f5f7",
+  "theme_color": "#0b7a75",
+  "icons": [
+    { "src": "icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" },
+    { "src": "icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "maskable" }
+  ],
+  "shortcuts": [
+    {
+      "name": "تسجيل رحلة",
+      "short_name": "رحلة",
+      "description": "فتح شاشة تسجيل رحلة جديدة مباشرة",
+      "url": "./index.html?view=trips",
+      "icons": [{ "src": "icon.svg", "sizes": "any", "type": "image/svg+xml" }]
+    }
+  ]
+}

@@ -1,0 +1,953 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl" data-bs-theme="light">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#0b7a75">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="مواصلاتي">
+  <title>مواصلاتي</title>
+  <link rel="manifest" href="manifest.json">
+  <link rel="icon" href="icon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="icon.svg">
+  <link href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;600;700;800&display=swap" rel="stylesheet">
+  <link id="bsRtl" href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.rtl.min.css" rel="stylesheet">
+  <link id="bsLtr" href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" rel="stylesheet" disabled>
+  <link href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.min.css" rel="stylesheet">
+  <link href="style.css" rel="stylesheet">
+  <script src="app.js"></script>
+  <script defer src="https://cdn.jsdelivr.net/npm/alpinejs@3.14.1/dist/cdn.min.js"></script>
+</head>
+<body x-data="app()" x-init="init()" @ms-change="setFilter($event.detail)"
+      x-effect="search; sortDesc; filters.vehicles; filters.dirs; filters.kinds; refreshList()" x-cloak>
+
+<!-- ===== الهيدر ===== -->
+<header class="app-header no-print">
+  <button class="icon-btn" @click="menuOpen = true" aria-label="القائمة"><i class="bi bi-list"></i></button>
+  <div class="brand"><i class="bi bi-train-front"></i><span>مواصلاتي</span></div>
+  <div class="position-relative" @click.outside="bellOpen = false">
+    <button class="icon-btn" @click="bellOpen = !bellOpen" aria-label="الإشعارات">
+      <i class="bi bi-bell"></i>
+      <span class="badge-dot" x-show="alerts.length" x-text="alerts.length"></span>
+    </button>
+    <div class="notif-panel" x-show="bellOpen" x-transition>
+      <div class="d-flex justify-content-between align-items-center px-1 pb-2">
+        <strong>الإشعارات</strong>
+        <small class="text-muted" x-text="alerts.length + ' تنبيه'"></small>
+      </div>
+      <template x-for="(a, i) in alerts" :key="i">
+        <div class="alert py-2 px-2 small d-flex gap-2 align-items-center mb-2" :class="'alert-' + a.type">
+          <i :class="'bi ' + a.icon"></i>
+          <span class="flex-grow-1" x-text="a.text"></span>
+          <button class="btn btn-sm btn-light" x-show="a.action === 'renew'" @click="bellOpen = false; openRenew()">تجديد</button>
+        </div>
+      </template>
+      <div class="text-center text-muted small py-2" x-show="!alerts.length">
+        <i class="bi bi-check-circle text-success"></i> لا توجد تنبيهات الآن
+      </div>
+    </div>
+  </div>
+</header>
+
+<!-- ===== القائمة الجانبية ===== -->
+<div class="overlay no-print" x-show="menuOpen" x-transition.opacity @click="menuOpen = false"></div>
+<aside class="side no-print" :class="menuOpen ? 'open' : ''">
+  <div class="side-head">
+    <div class="brand text-white"><i class="bi bi-train-front"></i><span>مواصلاتي</span></div>
+    <button class="icon-btn" @click="menuOpen = false" aria-label="إغلاق"><i class="bi bi-x-lg"></i></button>
+  </div>
+  <nav class="p-2 flex-grow-1">
+    <template x-for="n in SIDE" :key="n.id">
+      <button class="side-link" :class="view === n.id ? 'active' : ''" @click="go(n.id)">
+        <i :class="'bi ' + n.icon"></i><span x-text="t(n.id)"></span>
+      </button>
+    </template>
+  </nav>
+  <div class="side-foot small text-muted">الإصدار 5.0 · البيانات محفوظة على جهازك</div>
+</aside>
+
+<!-- ===== تنبيه التثبيت ===== -->
+<div class="install-banner no-print" x-show="canInstall" x-transition>
+  <i class="bi bi-phone fs-4"></i>
+  <div class="flex-grow-1">
+    <div class="fw-bold">ثبّت مواصلاتي على هاتفك</div>
+    <small x-show="!isIOS">للوصول السريع وكأنه تطبيق عادي</small>
+    <small x-show="isIOS">اضغط زر المشاركة ثم "إضافة إلى الشاشة الرئيسية"</small>
+  </div>
+  <button class="btn btn-sm btn-light" x-show="!isIOS && deferred" @click="installApp()">تثبيت</button>
+  <button class="btn-close btn-close-white" aria-label="إغلاق" @click="dismissInstall()"></button>
+</div>
+
+<!-- ===== الرسائل ===== -->
+<div class="toasts no-print">
+  <template x-for="m in toasts" :key="m.id">
+    <div class="toast-msg" :class="'t-' + m.type" x-text="m.msg"></div>
+  </template>
+</div>
+
+<!-- ===== نافذة التأكيد ===== -->
+<div class="modal-wrap no-print" x-show="confirmBox" x-transition.opacity>
+  <div class="modal-box">
+    <div class="modal-ic mb-2" :class="confirmBox?.danger ? 'text-danger' : 'text-primary'">
+      <i class="bi bi-exclamation-triangle"></i>
+    </div>
+    <h6 class="fw-bold">تأكيد الإجراء</h6>
+    <p class="small text-muted mb-3" x-text="confirmBox?.message"></p>
+    <div class="d-flex gap-2 flex-wrap">
+      <button class="btn btn-light flex-fill" @click="confirmBox = null">إلغاء</button>
+      <button class="btn flex-fill" :class="confirmBox?.danger ? 'btn-danger' : 'btn-primary'" @click="confirmOk()">تأكيد</button>
+      <button class="btn btn-outline-primary w-100" x-show="confirmBox?.alt" @click="confirmAlt()" x-text="confirmBox?.alt?.label"></button>
+    </div>
+  </div>
+</div>
+
+<!-- ===== نافذة تجديد الاشتراك ===== -->
+<div class="modal-wrap no-print" x-show="renew.open" x-transition.opacity>
+  <div class="modal-box text-start modal-lg-box">
+    <h6 class="fw-bold mb-3"><i class="bi bi-arrow-repeat text-primary"></i> تجديد الاشتراك</h6>
+    <label class="form-label small text-muted">نوع الاشتراك الجديد</label>
+    <div class="d-flex gap-2 mb-3">
+      <template x-for="(cfg, key) in SUB" :key="key">
+        <button type="button" class="chip flex-fill justify-content-center" :class="renew.type === key ? 'active' : ''" @click="pickRenewType(key)">
+          <span x-text="cfg.label"></span>
+        </button>
+      </template>
+    </div>
+    <div class="row g-2 mb-3">
+      <div class="col-6">
+        <label class="form-label small text-muted">تاريخ البداية</label>
+        <input type="date" class="form-control" x-model="renew.start">
+      </div>
+      <div class="col-6">
+        <label class="form-label small text-muted">سعر الاشتراك</label>
+        <input type="number" min="0" class="form-control" x-model.number="renew.price">
+      </div>
+    </div>
+    <div class="list-row">
+      <div class="flex-grow-1">
+        <div class="fw-semibold">نقل الرصيد المتبقي</div>
+        <small class="text-muted">تُضاف <span x-text="remainingUnits"></span> رحلة من الاشتراك الحالي إلى الجديد</small>
+      </div>
+      <div class="form-check form-switch m-0"><input class="form-check-input" type="checkbox" x-model="renew.carry" :disabled="remainingUnits === 0"></div>
+    </div>
+    <div class="d-flex gap-2 mt-3">
+      <button class="btn btn-light flex-fill" @click="renew.open = false">إلغاء</button>
+      <button class="btn btn-primary flex-fill" @click="confirmRenew()">تجديد الآن</button>
+    </div>
+  </div>
+</div>
+
+<main class="container app-main">
+
+  <!-- =============== الرئيسية =============== -->
+  <section x-show="view === 'home'" x-transition.opacity>
+    <div class="hero mb-3">
+      <div class="small opacity-75">أهلاً بك 👋</div>
+      <div class="h5 fw-bold mb-1">رحلاتك تحت السيطرة</div>
+      <div class="small opacity-75" x-text="formatDate(today())"></div>
+      <div class="row g-2 mt-3 text-center">
+        <div class="col-4"><div class="hero-stat"><small>اليوم</small><strong x-text="money(agg.periods.day.total)"></strong></div></div>
+        <div class="col-4"><div class="hero-stat"><small>الأسبوع</small><strong x-text="money(agg.periods.week.total)"></strong></div></div>
+        <div class="col-4"><div class="hero-stat"><small>الشهر</small><strong x-text="money(agg.periods.month.total)"></strong></div></div>
+      </div>
+    </div>
+
+    <!-- الإضافة السريعة الذكية -->
+    <div class="card-x quick-card" x-show="quick">
+      <div class="d-flex justify-content-between align-items-center mb-2">
+        <strong><i class="bi bi-lightning-charge text-warning"></i> إضافة سريعة ذكية</strong>
+        <span class="badge text-bg-light" x-show="quick" x-text="'ثقة ' + (quick?.conf || 0) + '%'"></span>
+      </div>
+      <div class="small text-muted mb-2" x-show="quick">
+        المتوقع الآن: <strong x-text="quick ? vehicle(quick.vehicle).name + ' · ' + DIRS[quick.direction].label : ''"></strong>
+        <span x-show="quick?.expectedTime"> · حوالي <span x-text="quick?.expectedTime"></span></span>
+      </div>
+      <button class="btn btn-primary w-100 rounded-pill" @click="quickAdd()"><i class="bi bi-plus-circle"></i> تسجيل الآن</button>
+    </div>
+
+    <div class="card-x d-flex align-items-center gap-3">
+      <div class="ring" :style="ringStyle">
+        <div class="ring-in">
+          <span class="fs-4 fw-bold" x-text="remainingUnits"></span>
+          <small class="text-muted">متبقٍ</small>
+        </div>
+      </div>
+      <div class="flex-grow-1 min-w-0">
+        <div class="fw-bold mb-1">اشتراك <span x-text="subCfg.label"></span></div>
+        <div class="small text-muted">استُخدم <span x-text="usedUnits"></span> من <span x-text="totalTrips"></span> رحلة</div>
+        <div class="small text-muted">ينتهي <span x-text="formatDate(endDate)"></span> · <span x-text="daysLeft"></span> يوم</div>
+        <div class="small mt-2">زمن الاشتراك المنقضي</div>
+        <div class="progress mt-1" style="height:8px"><div class="progress-bar bg-info" :style="'width:' + timePercent + '%'"></div></div>
+      </div>
+    </div>
+
+    <div class="card-x">
+      <div class="d-flex justify-content-between align-items-center mb-2">
+        <strong><i class="bi bi-bar-chart-fill text-primary"></i> إنفاق آخر 7 أيام</strong>
+        <small class="text-muted" x-text="money(agg.periods.week.total)"></small>
+      </div>
+      <div class="bars">
+        <template x-for="b in agg.weekBars" :key="b.d">
+          <div class="bar-col">
+            <div class="bar-wrap"><div class="bar" :style="'height:' + Math.max(b.h, 4) + '%'" :title="money(b.total)"></div></div>
+            <small class="text-muted" x-text="b.label"></small>
+          </div>
+        </template>
+      </div>
+    </div>
+
+    <div class="card-x">
+      <strong class="d-block mb-2"><i class="bi bi-calendar-week text-primary"></i> أسابيع الشهر الحالي</strong>
+      <div class="bars">
+        <template x-for="w in agg.monthWeeks" :key="w.label">
+          <div class="bar-col">
+            <div class="bar-wrap"><div class="bar bar-alt" :style="'height:' + Math.max(w.h, 4) + '%'" :title="money(w.total)"></div></div>
+            <small class="text-muted" x-text="w.label"></small>
+          </div>
+        </template>
+      </div>
+    </div>
+
+    <div class="card-x">
+      <strong class="d-block mb-3"><i class="bi bi-pie-chart text-primary"></i> توزيع الشهر الحالي</strong>
+      <template x-for="c in CAT_LIST" :key="c">
+        <div class="mb-3">
+          <div class="d-flex justify-content-between small mb-1">
+            <span><i :class="'bi ' + CATS[c].icon"></i> <span x-text="CATS[c].label"></span></span>
+            <strong x-text="money(agg.monthSplit[c])"></strong>
+          </div>
+          <div class="progress" style="height:8px">
+            <div class="progress-bar" :style="'width:' + splitPct(c) + '%;background:' + CATS[c].color"></div>
+          </div>
+        </div>
+      </template>
+      <div class="text-muted small text-center" x-show="!agg.monthSplit.total">لا توجد رحلات هذا الشهر بعد</div>
+    </div>
+
+    <div class="card-x forecast-card">
+      <div class="d-flex justify-content-between align-items-center mb-2">
+        <strong><i class="bi bi-graph-up-arrow text-primary"></i> توقع الشهر القادم</strong>
+        <small class="text-muted" x-text="agg.forecast.month"></small>
+      </div>
+      <div class="forecast-total mb-2" x-text="money(agg.forecast.total)"></div>
+      <div class="small text-muted mb-3">
+        أيام العمل المتوقعة: <strong x-text="agg.forecast.workDays"></strong>
+        · إجازات في أيام العمل: <strong x-text="agg.forecast.holidays"></strong>
+        · الاشتراك الأنسب: <strong x-text="SUB[agg.forecast.subType].label"></strong>
+      </div>
+      <div class="stat-grid">
+        <template x-for="c in CAT_LIST" :key="c">
+          <div class="stat"><small x-text="CATS[c].label"></small><strong x-text="money(agg.forecast.parts[c])"></strong></div>
+        </template>
+      </div>
+      <small class="text-muted d-block mt-3">مبني على آخر 60 يوماً، مع أيام العمل والإجازات وفق الإعدادات.</small>
+    </div>
+
+    <div class="card-x">
+      <div class="d-flex justify-content-between align-items-center mb-1">
+        <strong><i class="bi bi-clock-history text-primary"></i> آخر الرحلات</strong>
+        <button class="btn btn-sm btn-primary rounded-pill" @click="go('trips')"><i class="bi bi-plus-lg"></i> رحلة</button>
+      </div>
+      <template x-for="t in recentTrips" :key="t.id">
+        <div class="trip-item">
+          <div class="trip-ic" :style="'background:' + dirColor(t.direction)"><i :class="'bi ' + vehicle(t.vehicle).icon"></i></div>
+          <div class="flex-grow-1 min-w-0">
+            <div class="fw-semibold" x-text="vehicle(t.vehicle).name + ' · ' + DIRS[t.direction].label"></div>
+            <small class="text-muted" x-text="formatDate(t.date) + (t.time ? ' · ' + t.time : '') + ' · ' + kind(t.kind).name"></small>
+          </div>
+          <div class="fw-bold" x-text="money(tripCost(t))"></div>
+        </div>
+      </template>
+      <div class="text-muted small text-center py-3" x-show="!trips.length">لم تسجل أي رحلة بعد</div>
+    </div>
+  </section>
+
+  <!-- =============== الرحلات =============== -->
+  <section x-show="view === 'trips'" x-transition.opacity>
+
+    <div class="card-x quick-card" x-show="quick">
+      <div class="d-flex justify-content-between align-items-center mb-2">
+        <strong><i class="bi bi-lightning-charge text-warning"></i> الإضافة السريعة الذكية</strong>
+        <span class="badge text-bg-light" x-text="'ثقة ' + (quick?.conf || 0) + '% · من ' + (quick?.n || 0) + ' رحلة مشابهة'"></span>
+      </div>
+      <div class="small text-muted mb-2">
+        <strong x-text="quick ? vehicle(quick.vehicle).name + ' · ' + DIRS[quick.direction].label + ' · ' + kind(quick.kind).name : ''"></strong>
+        <span x-show="quick?.expectedTime"> · الوقت المعتاد حوالي <span x-text="quick?.expectedTime"></span></span>
+      </div>
+      <button class="btn btn-primary w-100 rounded-pill" @click="quickAdd()"><i class="bi bi-plus-circle"></i> تسجيل بنقرة</button>
+    </div>
+
+    <div class="card-x">
+      <div class="d-flex justify-content-between align-items-center mb-3">
+        <strong x-text="editing ? '✏️ تعديل رحلة' : '➕ تسجيل رحلة جديدة'"></strong>
+        <button type="button" class="btn btn-sm btn-light" x-show="editing" @click="cancelEdit()"><i class="bi bi-x-lg"></i> إلغاء التعديل</button>
+      </div>
+
+      <form @submit.prevent="addTrip()">
+        <div class="row g-2 mb-3">
+          <div class="col-7">
+            <label class="form-label small text-muted">التاريخ</label>
+            <div class="d-flex gap-2">
+              <input type="date" class="form-control" :value="newTrip.date" @change="pickDate($event.target.value)">
+              <button type="button" class="btn btn-light" @click="pickDate(today())">اليوم</button>
+            </div>
+          </div>
+          <div class="col-5">
+            <label class="form-label small text-muted">الوقت</label>
+            <input type="time" class="form-control" x-model="newTrip.time" @change="onTime()">
+          </div>
+        </div>
+
+        <label class="form-label small text-muted">وسيلة النقل</label>
+        <div class="d-flex flex-wrap gap-2 mb-3">
+          <template x-for="v in vehicles" :key="v.id">
+            <button type="button" class="chip" :class="newTrip.vehicle === v.id ? 'active' : ''" @click="pickVehicle(v.id)">
+              <i :class="'bi ' + v.icon"></i><span x-text="v.name"></span>
+            </button>
+          </template>
+        </div>
+
+        <label class="form-label small text-muted">الاتجاه <span class="text-primary" x-text="manualDir ? '(يدوي)' : '(مقترح من سجلك)'"></span></label>
+        <div class="d-flex gap-2 mb-2">
+          <template x-for="(d, key) in DIRS" :key="key">
+            <button type="button" class="chip flex-fill justify-content-center"
+                    :class="newTrip.direction === key ? 'active' : ''"
+                    :disabled="key === 'both' && newTrip.vehicle !== 'monorail'"
+                    @click="setDir(key)">
+              <i :class="'bi ' + d.icon"></i><span x-text="d.label"></span>
+            </button>
+          </template>
+        </div>
+        <button type="button" class="btn btn-sm btn-link p-0 mb-3" x-show="manualDir" @click="autoDir()">العودة للاقتراح التلقائي</button>
+
+        <label class="form-label small text-muted">نوع الرحلة</label>
+        <div class="d-flex flex-wrap gap-2 mb-3">
+          <template x-for="k in kinds" :key="k.id">
+            <button type="button" class="chip" :class="newTrip.kind === k.id ? 'active' : ''" @click="pickKind(k.id)">
+              <i :class="'bi ' + k.icon"></i><span x-text="k.name"></span>
+            </button>
+          </template>
+        </div>
+
+        <label class="form-label small text-muted d-flex justify-content-between">
+          <span>القيمة (للرحلة الواحدة)</span>
+          <span>
+            <span class="badge" :class="manualPrice ? 'text-bg-warning' : 'text-bg-success'" x-text="manualPrice ? 'يدوية' : 'افتراضية'"></span>
+            <a href="#" class="ms-2 small" x-show="manualPrice" @click.prevent="resetPrice()">استعادة الافتراضي</a>
+          </span>
+        </label>
+        <input type="number" min="0" step="0.5" class="form-control mb-1"
+               :disabled="vehicle(newTrip.vehicle).subscription"
+               x-model="newTrip.price" @input="manualPrice = true" placeholder="0">
+        <small class="text-muted d-block mb-3" x-show="vehicle(newTrip.vehicle).subscription">تُحسب تلقائياً من سعر الاشتراك</small>
+
+        <input type="text" class="form-control mb-3" placeholder="ملاحظة (اختياري)" x-model="newTrip.note">
+
+        <button type="submit" class="btn btn-primary btn-lg w-100 rounded-pill">
+          <i class="bi bi-check2-circle"></i> <span x-text="editing ? 'حفظ التعديل' : 'تسجيل الرحلة'"></span>
+        </button>
+      </form>
+    </div>
+
+    <!-- القوالب المتكررة -->
+    <div class="card-x">
+      <strong class="d-block mb-3"><i class="bi bi-arrow-repeat text-primary"></i> قوالب الرحلات المتكررة</strong>
+      <div class="small text-muted mb-2">يُحفظ القالب من الوسيلة والاتجاه والنوع والقيمة المختارة في النموذج أعلاه.</div>
+      <div class="row g-2 mb-2">
+        <div class="col-12"><input type="text" class="form-control" placeholder="اسم القالب، مثل: ذهاب وعودة العمل" x-model="tplDraft.name"></div>
+      </div>
+      <div class="d-flex flex-wrap gap-1 mb-2">
+        <template x-for="(d, i) in DAY_NAMES" :key="i">
+          <button type="button" class="chip py-1 px-2 small" :class="tplDraft.days.includes(i) ? 'active' : ''" @click="toggleTplDay(i)">
+            <span x-text="d"></span>
+          </button>
+        </template>
+      </div>
+      <button class="btn btn-outline-primary w-100 mb-3" @click="addTemplate()"><i class="bi bi-save"></i> حفظ كقالب</button>
+
+      <template x-for="tpl in templates" :key="tpl.id">
+        <div class="tpl-card mb-2">
+          <div class="d-flex align-items-center gap-2">
+            <div class="ic-sm"><i :class="'bi ' + vehicle(tpl.vehicle).icon"></i></div>
+            <div class="flex-grow-1 min-w-0">
+              <div class="fw-semibold" x-text="tpl.name"></div>
+              <small class="text-muted" x-text="vehicle(tpl.vehicle).name + ' · ' + DIRS[tpl.direction].label + ' · ' + tpl.days.map(d => DAY_NAMES[d]).join('، ')"></small>
+            </div>
+            <button class="btn btn-sm btn-light" @click="tplOpen = tplOpen === tpl.id ? '' : tpl.id" aria-label="تطبيق"><i class="bi bi-calendar-plus"></i></button>
+            <button class="btn btn-sm btn-light text-danger" @click="askDeleteTemplate(tpl.id)" aria-label="حذف"><i class="bi bi-trash"></i></button>
+          </div>
+          <div class="mt-2" x-show="tplOpen === tpl.id" x-transition>
+            <div class="row g-2 mb-2">
+              <div class="col-6"><small class="text-muted">من</small><input type="date" class="form-control form-control-sm" x-model="tplFrom"></div>
+              <div class="col-6"><small class="text-muted">إلى</small><input type="date" class="form-control form-control-sm" x-model="tplTo"></div>
+            </div>
+            <div class="list-row">
+              <div class="flex-grow-1 small fw-semibold">تخطي الإجازات الرسمية</div>
+              <div class="form-check form-switch m-0"><input class="form-check-input" type="checkbox" x-model="tplSkipHol"></div>
+            </div>
+            <button class="btn btn-primary w-100 mt-2" @click="applyTemplate(tpl)">تطبيق القالب على النطاق</button>
+          </div>
+        </div>
+      </template>
+      <div class="text-muted small text-center py-2" x-show="!templates.length">لا توجد قوالب بعد</div>
+    </div>
+
+    <!-- البحث والفلترة -->
+    <div class="card-x">
+      <div class="input-group mb-3">
+        <span class="input-group-text"><i class="bi bi-search"></i></span>
+        <input type="search" class="form-control" placeholder="ابحث بالتاريخ أو الوسيلة أو الملاحظة..." x-model.debounce.250ms="search">
+        <button class="btn btn-light" @click="sortDesc = !sortDesc" :title="sortDesc ? 'الأحدث أولاً' : 'الأقدم أولاً'">
+          <i class="bi" :class="sortDesc ? 'bi-sort-down' : 'bi-sort-up'"></i>
+        </button>
+      </div>
+
+      <div class="row g-2 mb-3">
+        <div class="col-6">
+          <div class="ms" x-data="multiSelect(() => vehicleOpts, 'vehicles', 'الوسائل')" x-init="sel = [...(filters.vehicles || [])]" @click.outside="open = false">
+            <button type="button" class="ms-btn" @click="open = !open"><span x-text="summary"></span><i class="bi bi-chevron-down"></i></button>
+            <div class="ms-panel" x-show="open" x-transition>
+              <input type="search" class="form-control form-control-sm mb-2" placeholder="بحث داخل القائمة..." x-model="q">
+              <div class="d-flex justify-content-between align-items-center small mb-2">
+                <span class="text-muted" x-text="list.length + ' نتيجة'"></span>
+                <span><button type="button" class="btn btn-link btn-sm p-0" @click="selectAll()">تحديد الكل</button>
+                <button type="button" class="btn btn-link btn-sm p-0 text-danger ms-2" @click="clear()">مسح</button></span>
+              </div>
+              <template x-for="o in list" :key="o.value">
+                <label class="ms-item" :class="has(o.value) ? 'active' : ''">
+                  <input type="checkbox" class="form-check-input m-0" :checked="has(o.value)" @change="toggle(o.value)">
+                  <i :class="'bi ' + o.icon"></i><span x-text="o.label"></span>
+                </label>
+              </template>
+              <div class="text-muted small text-center py-2" x-show="!list.length">لا توجد نتائج</div>
+            </div>
+          </div>
+        </div>
+        <div class="col-6">
+          <div class="ms" x-data="multiSelect(() => kindOpts, 'kinds', 'الأنواع')" x-init="sel = [...(filters.kinds || [])]" @click.outside="open = false">
+            <button type="button" class="ms-btn" @click="open = !open"><span x-text="summary"></span><i class="bi bi-chevron-down"></i></button>
+            <div class="ms-panel" x-show="open" x-transition>
+              <input type="search" class="form-control form-control-sm mb-2" placeholder="بحث داخل القائمة..." x-model="q">
+              <div class="d-flex justify-content-between align-items-center small mb-2">
+                <span class="text-muted" x-text="list.length + ' نتيجة'"></span>
+                <span><button type="button" class="btn btn-link btn-sm p-0" @click="selectAll()">تحديد الكل</button>
+                <button type="button" class="btn btn-link btn-sm p-0 text-danger ms-2" @click="clear()">مسح</button></span>
+              </div>
+              <template x-for="o in list" :key="o.value">
+                <label class="ms-item" :class="has(o.value) ? 'active' : ''">
+                  <input type="checkbox" class="form-check-input m-0" :checked="has(o.value)" @change="toggle(o.value)">
+                  <i :class="'bi ' + o.icon"></i><span x-text="o.label"></span>
+                </label>
+              </template>
+              <div class="text-muted small text-center py-2" x-show="!list.length">لا توجد نتائج</div>
+            </div>
+          </div>
+        </div>
+        <div class="col-12">
+          <div class="ms" x-data="multiSelect(() => dirOpts, 'dirs', 'الاتجاهات')" x-init="sel = [...(filters.dirs || [])]" @click.outside="open = false">
+            <button type="button" class="ms-btn" @click="open = !open"><span x-text="summary"></span><i class="bi bi-chevron-down"></i></button>
+            <div class="ms-panel" x-show="open" x-transition>
+              <div class="d-flex justify-content-between align-items-center small mb-2">
+                <span class="text-muted" x-text="list.length + ' نتيجة'"></span>
+                <span><button type="button" class="btn btn-link btn-sm p-0" @click="selectAll()">تحديد الكل</button>
+                <button type="button" class="btn btn-link btn-sm p-0 text-danger ms-2" @click="clear()">مسح</button></span>
+              </div>
+              <template x-for="o in list" :key="o.value">
+                <label class="ms-item" :class="has(o.value) ? 'active' : ''">
+                  <input type="checkbox" class="form-check-input m-0" :checked="has(o.value)" @change="toggle(o.value)">
+                  <i :class="'bi ' + o.icon"></i><span x-text="o.label"></span>
+                </label>
+              </template>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- الإحصاءات (تتحدث حسب نتيجة البحث والفلترة) -->
+      <div class="stat-grid mb-3">
+        <div class="stat"><small>الرحلات</small><strong x-text="stats.count"></strong></div>
+        <div class="stat"><small>الوحدات</small><strong x-text="stats.legs"></strong></div>
+        <div class="stat"><small>الإجمالي</small><strong x-text="money(stats.total)"></strong></div>
+        <div class="stat"><small>الذهاب</small><strong x-text="money(stats.go)"></strong></div>
+        <div class="stat"><small>العودة</small><strong x-text="money(stats.back)"></strong></div>
+        <div class="stat"><small>متوسط الرحلة</small><strong x-text="money(stats.count ? stats.total / stats.count : 0)"></strong></div>
+      </div>
+      <div class="split-row mb-3">
+        <template x-for="c in CAT_LIST" :key="c">
+          <div class="split-item" :style="'border-top:3px solid ' + CATS[c].color">
+            <i :class="'bi ' + CATS[c].icon"></i>
+            <small x-text="CATS[c].label"></small>
+            <strong x-text="money(stats.byCat[c])"></strong>
+          </div>
+        </template>
+      </div>
+      <div class="d-flex flex-wrap gap-2 mb-3">
+        <template x-for="v in vehicleStats" :key="v.id">
+          <span class="chip-stat"><i :class="'bi ' + v.icon"></i> <span x-text="v.name + ': ' + money(v.amount)"></span></span>
+        </template>
+      </div>
+
+      <!-- قائمة الرحلات -->
+      <template x-for="t in list" :key="t.id">
+        <div class="trip-item">
+          <div class="trip-ic" :style="'background:' + dirColor(t.direction)"><i :class="'bi ' + vehicle(t.vehicle).icon"></i></div>
+          <div class="flex-grow-1 min-w-0">
+            <div class="fw-semibold" x-text="vehicle(t.vehicle).name + ' · ' + DIRS[t.direction].label"></div>
+            <small class="text-muted d-block" x-text="formatDate(t.date) + (t.time ? ' · ' + t.time : '') + ' · ' + kind(t.kind).name"></small>
+            <small class="text-muted d-block" x-show="t.note" x-text="t.note"></small>
+          </div>
+          <div class="text-end">
+            <div class="fw-bold" x-text="money(tripCost(t))"></div>
+            <div class="d-flex gap-1 mt-1">
+              <button class="btn btn-sm btn-light" @click="editTrip(t)" aria-label="تعديل"><i class="bi bi-pencil"></i></button>
+              <button class="btn btn-sm btn-light text-danger" @click="askDelete(t.id)" aria-label="حذف"><i class="bi bi-trash"></i></button>
+            </div>
+          </div>
+        </div>
+      </template>
+      <div class="text-center text-muted py-4" x-show="!list.length">
+        <i class="bi bi-search fs-2 d-block mb-2"></i>
+        لا توجد نتائج مطابقة
+      </div>
+    </div>
+  </section>
+
+  <!-- =============== التقويم =============== -->
+  <section x-show="view === 'calendar'" x-transition.opacity>
+    <div class="card-x">
+      <div class="d-flex justify-content-between align-items-center mb-3">
+        <button class="icon-btn-sm" @click="changeMonth(-1)" aria-label="الشهر السابق"><i class="bi bi-chevron-right"></i></button>
+        <div class="text-center">
+          <strong x-text="monthLabel"></strong>
+          <div><a href="#" class="small" @click.prevent="goToday()">الانتقال لليوم</a></div>
+        </div>
+        <button class="icon-btn-sm" @click="changeMonth(1)" aria-label="الشهر التالي"><i class="bi bi-chevron-left"></i></button>
+      </div>
+      <div class="cal-grid small text-muted text-center mb-1">
+        <template x-for="d in DAY_NAMES" :key="d"><div x-text="d.slice(0, 3)"></div></template>
+      </div>
+      <div class="cal-grid">
+        <template x-for="c in cal" :key="c.key">
+          <button type="button" class="cal-cell" :class="c.cls" :disabled="!c.date" :title="c.hol" @click="selectDay(c.date)">
+            <span x-text="c.num"></span>
+            <span class="cal-dots">
+              <template x-for="(d, i) in c.dirs" :key="i">
+                <i class="dot" :style="'background:' + dirColor(d)"></i>
+              </template>
+            </span>
+          </button>
+        </template>
+      </div>
+      <div class="d-flex flex-wrap gap-3 small mt-3">
+        <span><i class="dot" style="background:#0dcaf0"></i> ذهاب</span>
+        <span><i class="dot" style="background:#fd7e14"></i> عودة</span>
+        <span><i class="dot" style="background:#198754"></i> ذهاب وعودة</span>
+        <span><i class="hol-mark"></i> إجازة رسمية</span>
+      </div>
+    </div>
+
+    <div class="card-x">
+      <div class="d-flex justify-content-between align-items-center mb-2">
+        <div>
+          <strong x-text="formatDate(selDay)"></strong>
+          <div class="small text-hol" x-show="holidayOn(selDay)" x-text="holidayOn(selDay)"></div>
+        </div>
+        <button class="btn btn-sm btn-primary rounded-pill" @click="pickDate(selDay); go('trips')"><i class="bi bi-plus-lg"></i> تسجيل</button>
+      </div>
+      <template x-for="t in selTrips" :key="t.id">
+        <div class="trip-item">
+          <div class="trip-ic" :style="'background:' + dirColor(t.direction)"><i :class="'bi ' + vehicle(t.vehicle).icon"></i></div>
+          <div class="flex-grow-1">
+            <div class="fw-semibold" x-text="vehicle(t.vehicle).name + ' · ' + DIRS[t.direction].label"></div>
+            <small class="text-muted" x-text="(t.time || '') + ' · ' + kind(t.kind).name"></small>
+          </div>
+          <div class="fw-bold" x-text="money(tripCost(t))"></div>
+        </div>
+      </template>
+      <div class="d-flex justify-content-between small mt-2" x-show="selTrips.length">
+        <span class="text-muted">إجمالي اليوم</span><strong x-text="money(selTotal)"></strong>
+      </div>
+      <div class="text-muted small text-center py-3" x-show="!selTrips.length">لا توجد رحلات في هذا اليوم</div>
+    </div>
+
+    <div class="card-x conflict-card" x-show="conflicts.length">
+      <strong class="d-block mb-2"><i class="bi bi-exclamation-diamond text-danger"></i> تعارض مع الإجازات الرسمية</strong>
+      <div class="small text-muted mb-2">رحلات مسجلة في أيام إجازة رسمية. راجعها إن كانت خاطئة.</div>
+      <template x-for="c in conflicts" :key="c.id">
+        <div class="list-row">
+          <div class="flex-grow-1 min-w-0">
+            <div class="fw-semibold" x-text="c.name"></div>
+            <small class="text-muted" x-text="formatDate(c.date) + ' · ' + vehicle(c.vehicle).name"></small>
+          </div>
+        </div>
+      </template>
+    </div>
+  </section>
+
+  <!-- =============== الاشتراك =============== -->
+  <section x-show="view === 'sub'" x-transition.opacity>
+    <div class="card-x">
+      <strong class="d-block mb-3"><i class="bi bi-ticket-perforated text-primary"></i> بيانات الاشتراك</strong>
+      <label class="form-label small text-muted">نوع الاشتراك</label>
+      <div class="d-flex gap-2 mb-3">
+        <template x-for="(cfg, key) in SUB" :key="key">
+          <button type="button" class="chip flex-fill justify-content-center" :class="sub.type === key ? 'active' : ''" @click="setSubType(key)">
+            <span x-text="cfg.label + ' (' + cfg.days + ' يوم / ' + cfg.trips + ' رحلة)'"></span>
+          </button>
+        </template>
+      </div>
+      <div class="row g-2">
+        <div class="col-6">
+          <label class="form-label small text-muted">تاريخ البداية</label>
+          <input type="date" class="form-control" :value="sub.startDate" @change="setStart($event.target.value)">
+        </div>
+        <div class="col-6">
+          <label class="form-label small text-muted">تاريخ الانتهاء (تلقائي)</label>
+          <input type="text" class="form-control" readonly :value="formatDate(endDate)">
+        </div>
+        <div class="col-6">
+          <label class="form-label small text-muted">سعر الاشتراك</label>
+          <input type="number" min="0" class="form-control" x-model.number="sub.price" @change="save()">
+        </div>
+        <div class="col-6">
+          <label class="form-label small text-muted">تكلفة الرحلة الواحدة</label>
+          <input type="text" class="form-control" readonly :value="money(unitCost)">
+        </div>
+      </div>
+
+      <div class="mt-3">
+        <div class="d-flex justify-content-between small mb-1">
+          <span>الرحلات المستخدمة</span>
+          <strong><span x-text="usedUnits"></span> / <span x-text="totalTrips"></span></strong>
+        </div>
+        <div class="progress mb-1" style="height:10px"><div class="progress-bar" :style="'width:' + usagePercent + '%;background:' + statusColor"></div></div>
+        <div class="small text-muted mb-3" x-show="sub.carry > 0">يشمل <span x-text="sub.carry"></span> رحلة منقولة من الاشتراك السابق</div>
+        <div class="d-flex justify-content-between small mb-1">
+          <span>الوقت المنقضي</span><strong x-text="Math.round(timePercent) + '%'"></strong>
+        </div>
+        <div class="progress" style="height:10px"><div class="progress-bar bg-info" :style="'width:' + timePercent + '%'"></div></div>
+        <div class="mt-3 d-flex justify-content-between align-items-center">
+          <span class="badge fs-6" :class="expired ? 'text-bg-danger' : 'text-bg-success'" x-text="expired ? 'منتهٍ' : 'نشط'"></span>
+          <span class="small text-muted" x-text="'متبقٍ ' + daysLeft + ' يوم'"></span>
+        </div>
+      </div>
+
+      <button class="btn btn-outline-primary w-100 mt-3" @click="openRenew()"><i class="bi bi-arrow-repeat"></i> تجديد الاشتراك</button>
+      <div class="small text-muted mt-2">
+        رحلات الاشتراك حسب النوع: شهري <strong x-text="agg.usageByType.monthly"></strong>
+        · أسبوعي <strong x-text="agg.usageByType.weekly"></strong>
+        · الأكثر استخداماً: <strong x-text="SUB[mostUsedType].label"></strong>
+      </div>
+    </div>
+
+    <div class="card-x">
+      <strong class="d-block mb-3"><i class="bi bi-cash-coin text-success"></i> المدفوعات</strong>
+      <div class="stat-grid mb-3">
+        <div class="stat"><small>قيمة الاشتراك</small><strong x-text="money(sub.price)"></strong></div>
+        <div class="stat"><small>المدفوع</small><strong class="text-success" x-text="money(totalPaid)"></strong></div>
+        <div class="stat"><small>المتبقي</small><strong class="text-danger" x-text="money(dueAmount)"></strong></div>
+      </div>
+      <form class="row g-2 mb-3" @submit.prevent="addPayment()">
+        <div class="col-5"><input type="date" class="form-control" x-model="payment.date"></div>
+        <div class="col-4"><input type="number" min="0" class="form-control" placeholder="المبلغ" x-model.number="payment.amount"></div>
+        <div class="col-3"><button class="btn btn-success w-100" type="submit"><i class="bi bi-plus-lg"></i></button></div>
+      </form>
+      <template x-for="p in sub.paid" :key="p.id">
+        <div class="trip-item">
+          <div class="trip-ic bg-success"><i class="bi bi-cash"></i></div>
+          <div class="flex-grow-1"><div class="fw-semibold" x-text="money(p.amount)"></div><small class="text-muted" x-text="formatDate(p.date)"></small></div>
+          <button class="btn btn-sm btn-light text-danger" @click="askDeletePayment(p.id)" aria-label="حذف"><i class="bi bi-trash"></i></button>
+        </div>
+      </template>
+      <div class="text-muted small text-center py-3" x-show="!sub.paid.length">لا توجد مدفوعات مسجلة</div>
+    </div>
+
+    <div class="card-x" x-show="sub.log.length">
+      <strong class="d-block mb-3"><i class="bi bi-clock-history text-primary"></i> سجل الاشتراكات السابقة</strong>
+      <template x-for="(l, i) in [...sub.log].reverse()" :key="i">
+        <div class="list-row">
+          <div class="flex-grow-1">
+            <div class="fw-semibold" x-text="SUB[l.type].label + ' · ' + formatDate(l.start)"></div>
+            <small class="text-muted" x-text="'القيمة ' + money(l.price) + ' · المدفوع ' + money(sumPaid(l.paid)) + (l.carry ? ' · منقول ' + l.carry : '')"></small>
+          </div>
+        </div>
+      </template>
+    </div>
+  </section>
+
+  <!-- =============== التقرير والتحليل =============== -->
+  <section x-show="view === 'report'" x-transition.opacity>
+    <div class="card-x">
+      <div class="d-flex justify-content-between align-items-center mb-3 no-print">
+        <button class="icon-btn-sm" @click="reportOffset--" aria-label="الشهر السابق"><i class="bi bi-chevron-right"></i></button>
+        <strong x-text="reportSpan.label"></strong>
+        <button class="icon-btn-sm" @click="reportOffset++" aria-label="الشهر التالي"><i class="bi bi-chevron-left"></i></button>
+      </div>
+      <div class="row g-2 mb-3 no-print">
+        <div class="col-6"><button class="btn btn-primary w-100" @click="printReport()"><i class="bi bi-printer"></i> طباعة أو PDF</button></div>
+        <div class="col-6"><button class="btn btn-outline-primary w-100" @click="shareReport()"><i class="bi bi-share"></i> مشاركة</button></div>
+      </div>
+
+      <div class="print-head mb-3">
+        <h5 class="fw-bold mb-0">تقرير مواصلات</h5>
+        <small x-text="reportSpan.label"></small>
+      </div>
+
+      <div class="stat-grid mb-3">
+        <div class="stat"><small>العمل</small><strong x-text="money(reportTotals.work)"></strong></div>
+        <div class="stat"><small>شخصي</small><strong x-text="money(reportTotals.personal)"></strong></div>
+        <div class="stat"><small>عائلي</small><strong x-text="money(reportTotals.family)"></strong></div>
+      </div>
+      <div class="d-flex justify-content-between fw-bold mb-3">
+        <span>الإجمالي (<span x-text="reportTotals.count"></span> رحلة)</span>
+        <span x-text="money(reportTotals.total)"></span>
+      </div>
+
+      <div class="table-responsive">
+        <table class="table table-sm align-middle report-table">
+          <thead><tr><th>التاريخ</th><th>الوقت</th><th>الوسيلة</th><th>الاتجاه</th><th>الفئة</th><th>القيمة</th></tr></thead>
+          <tbody>
+            <template x-for="r in reportRows" :key="r.id">
+              <tr>
+                <td x-text="formatDate(r.date)"></td>
+                <td x-text="r.time || '—'"></td>
+                <td x-text="r.vehicle"></td>
+                <td x-text="r.dir"></td>
+                <td x-text="r.cat"></td>
+                <td x-text="money(r.cost)"></td>
+              </tr>
+            </template>
+          </tbody>
+        </table>
+      </div>
+      <div class="text-muted small text-center py-3" x-show="!reportRows.length">لا توجد رحلات في هذا الشهر</div>
+    </div>
+
+    <!-- تحليل الأنماط -->
+    <div class="card-x no-print" x-show="analysis">
+      <strong class="d-block mb-3"><i class="bi bi-activity text-primary"></i> تحليل الأنماط</strong>
+      <div class="stat-grid mb-3">
+        <div class="stat"><small>أكثر يوم سفراً</small><strong class="fs-6" x-text="analysis?.peakDay"></strong></div>
+        <div class="stat"><small>ساعة الذروة</small><strong class="fs-6" x-text="analysis?.peakHour"></strong></div>
+        <div class="stat"><small>الوسيلة الأكثر</small><strong class="fs-6" x-text="analysis?.topVehicle"></strong></div>
+        <div class="stat"><small>النوع الأكثر</small><strong class="fs-6" x-text="analysis?.topKind"></strong></div>
+        <div class="stat"><small>الاتجاه الأكثر</small><strong class="fs-6" x-text="analysis?.topDir"></strong></div>
+        <div class="stat"><small>رحلات بوقت مسجل</small><strong class="fs-6" x-text="analysis?.timed + ' / ' + analysis?.total"></strong></div>
+      </div>
+      <small class="text-muted d-block mb-2">توزيع الوحدات على أيام الأسبوع</small>
+      <div class="bars" style="height:120px">
+        <template x-for="w in analysis?.weekdayBars || []" :key="w.label">
+          <div class="bar-col">
+            <div class="bar-wrap"><div class="bar" :style="'height:' + Math.max(w.h, 4) + '%'" :title="w.v"></div></div>
+            <small class="text-muted" x-text="w.label.slice(0, 3)"></small>
+          </div>
+        </template>
+      </div>
+    </div>
+  </section>
+
+  <!-- =============== الإعدادات =============== -->
+  <section x-show="view === 'settings'" x-transition.opacity>
+
+    <div class="card-x">
+      <strong class="d-block mb-3"><i class="bi bi-palette text-primary"></i> المظهر والألوان</strong>
+      <div class="list-row">
+        <div class="flex-grow-1"><div class="fw-semibold">الوضع الداكن</div></div>
+        <div class="form-check form-switch m-0"><input class="form-check-input" type="checkbox" :checked="settings.dark" @change="toggleTheme()"></div>
+      </div>
+      <div class="small text-muted mt-3 mb-2">لوحات ألوان جاهزة</div>
+      <div class="palette-grid">
+        <template x-for="(p, k) in PALETTES" :key="k">
+          <button type="button" class="palette-opt" :class="settings.palette === k ? 'active' : ''" @click="setPalette(k)">
+            <span class="sw" :style="'background:linear-gradient(135deg,' + p.a + ',' + p.b + ')'"></span>
+            <small x-text="p.name"></small>
+          </button>
+        </template>
+      </div>
+      <div class="list-row mt-2">
+        <div class="flex-grow-1"><div class="fw-semibold">لوحة ألوان مخصصة</div><small class="text-muted">اختر أي لون رئيسي للتطبيق</small></div>
+        <input type="color" class="color-in" :value="settings.customColor" @input="setCustom($event.target.value)">
+      </div>
+    </div>
+
+    <div class="card-x">
+      <strong class="d-block mb-3"><i class="bi bi-translate text-primary"></i> اللغة والأرقام والتذكير</strong>
+      <div class="list-row">
+        <div class="flex-grow-1"><div class="fw-semibold">لغة الواجهة</div><small class="text-muted">الإنجليزية جزئية حالياً</small></div>
+        <select class="form-select form-select-sm price-in" :value="settings.lang" @change="setLang($event.target.value)">
+          <option value="ar">العربية</option>
+          <option value="en">English</option>
+        </select>
+      </div>
+      <div class="list-row">
+        <div class="flex-grow-1"><div class="fw-semibold">شكل الأرقام</div><small class="text-muted">العربية الهندية أو الغربية</small></div>
+        <select class="form-select form-select-sm price-in" :value="settings.numerals" @change="setNumerals($event.target.value)" :disabled="settings.lang === 'en'">
+          <option value="eastern">٠١٢٣</option>
+          <option value="western">0123</option>
+        </select>
+      </div>
+      <div class="list-row">
+        <div class="flex-grow-1">
+          <div class="fw-semibold">التذكير اليومي</div>
+          <small class="text-muted">يظهر عند فتح التطبيق بعد الوقت المحدد، ولا يصل والتطبيق مغلق بالكامل</small>
+        </div>
+        <div class="form-check form-switch m-0"><input class="form-check-input" type="checkbox" :checked="settings.notify.enabled" @change="toggleNotify()"></div>
+      </div>
+      <div class="list-row">
+        <div class="flex-grow-1"><div class="fw-semibold">وقت التذكير</div></div>
+        <input type="time" class="form-control form-control-sm price-in" x-model="settings.notify.time" @change="save()">
+      </div>
+    </div>
+
+    <div class="card-x">
+      <strong class="d-block mb-3"><i class="bi bi-sliders text-primary"></i> التفضيلات</strong>
+      <div class="list-row">
+        <div class="flex-grow-1"><div class="fw-semibold">ساعة الفصل الاحتياطية</div><small class="text-muted">تُستخدم عند غياب سجل كافٍ (0 إلى 23)</small></div>
+        <input type="number" min="0" max="23" class="form-control form-control-sm price-in" :value="settings.splitHour" @change="setSplit($event.target.value)">
+      </div>
+      <div class="list-row">
+        <div class="flex-grow-1"><div class="fw-semibold">تنبيه قرب نفاد الرحلات</div><small class="text-muted">عند تبقي هذا العدد أو أقل</small></div>
+        <input type="number" min="0" class="form-control form-control-sm price-in" :value="settings.lowTrips" @change="setLow($event.target.value)">
+      </div>
+    </div>
+
+    <div class="card-x">
+      <strong class="d-block mb-3"><i class="bi bi-signpost-2 text-primary"></i> وسائل النقل</strong>
+      <template x-for="v in vehicles" :key="v.id">
+        <div class="list-row">
+          <div class="ic-sm"><i :class="'bi ' + v.icon"></i></div>
+          <div class="flex-grow-1 min-w-0">
+            <div class="fw-semibold" x-text="v.name"></div>
+            <small class="text-muted" x-text="v.subscription ? 'تُحسب من الاشتراك' : 'قيمة افتراضية للرحلة'"></small>
+          </div>
+          <input type="number" min="0" class="form-control form-control-sm price-in" :disabled="v.subscription" x-model.number="v.price" @change="save()">
+          <button class="btn btn-sm btn-light text-danger" :disabled="v.subscription" @click="deleteVehicle(v.id)" aria-label="حذف"><i class="bi bi-trash"></i></button>
+        </div>
+      </template>
+      <div class="border-top pt-3 mt-2">
+        <div class="row g-2">
+          <div class="col-7"><input type="text" class="form-control" placeholder="اسم وسيلة جديدة" x-model="newVehicle.name"></div>
+          <div class="col-5"><input type="number" min="0" class="form-control" placeholder="القيمة" x-model="newVehicle.price"></div>
+        </div>
+        <div class="icon-pick my-2">
+          <template x-for="ic in ICONS" :key="ic">
+            <button type="button" class="icon-opt" :class="newVehicle.icon === ic ? 'active' : ''" @click="newVehicle.icon = ic"><i :class="'bi ' + ic"></i></button>
+          </template>
+        </div>
+        <button class="btn btn-outline-primary w-100" @click="addVehicle()"><i class="bi bi-plus-lg"></i> إضافة وسيلة</button>
+      </div>
+    </div>
+
+    <div class="card-x">
+      <strong class="d-block mb-3"><i class="bi bi-tags text-primary"></i> أنواع الرحلات</strong>
+      <template x-for="k in kinds" :key="k.id">
+        <div class="list-row">
+          <div class="ic-sm"><i :class="'bi ' + k.icon"></i></div>
+          <div class="flex-grow-1 min-w-0">
+            <div class="fw-semibold" x-text="k.name"></div>
+            <select class="form-select form-select-sm mt-1" x-model="k.cat" @change="save()">
+              <template x-for="(c, key) in CATS" :key="key">
+                <option :value="key" x-text="'الفئة: ' + c.label"></option>
+              </template>
+            </select>
+          </div>
+          <input type="number" min="0" class="form-control form-control-sm price-in" placeholder="—" x-model="k.price" @change="save()">
+          <button class="btn btn-sm btn-light text-danger" @click="deleteKind(k.id)" aria-label="حذف"><i class="bi bi-trash"></i></button>
+        </div>
+      </template>
+      <div class="border-top pt-3 mt-2 row g-2">
+        <div class="col-12"><input type="text" class="form-control" placeholder="نوع رحلة جديد" x-model="newKind.name"></div>
+        <div class="col-7">
+          <select class="form-select" x-model="newKind.cat">
+            <template x-for="(c, key) in CATS" :key="key">
+              <option :value="key" x-text="'الفئة: ' + c.label"></option>
+            </template>
+          </select>
+        </div>
+        <div class="col-5"><button class="btn btn-outline-primary w-100" @click="addKind()"><i class="bi bi-plus-lg"></i> إضافة</button></div>
+      </div>
+    </div>
+
+    <div class="card-x">
+      <strong class="d-block mb-2"><i class="bi bi-calendar-x text-primary"></i> الإجازات الرسمية والعطلة الأسبوعية</strong>
+      <p class="small text-muted">الإجازات تُحمّل من ملف افتراضي، ويمكن تعديلها أو استيرادها لتناسب دولة أخرى. الإجازات الهجرية تقريبية.</p>
+      <div class="row g-2 mb-3">
+        <div class="col-12">
+          <label class="form-label small text-muted">الدولة</label>
+          <input type="text" class="form-control" x-model="settings.country" @change="save()">
+        </div>
+        <div class="col-12">
+          <label class="form-label small text-muted">أيام العطلة الأسبوعية</label>
+          <div class="d-flex flex-wrap gap-1">
+            <template x-for="(d, i) in DAY_NAMES" :key="i">
+              <button type="button" class="chip py-1 px-2 small" :class="settings.weekend.includes(i) ? 'active' : ''" @click="toggleWeekend(i)">
+                <span x-text="d"></span>
+              </button>
+            </template>
+          </div>
+        </div>
+      </div>
+
+      <div class="small text-muted mb-2" x-text="'عدد الإجازات: ' + settings.holidays.length"></div>
+      <div class="holi-head small text-muted mb-1">
+        <span>التاريخ</span><span>الأيام</span><span>الاسم</span><span></span>
+      </div>
+      <template x-for="(h, i) in settings.holidays" :key="i">
+        <div>
+          <div class="holi-row mb-1" :class="invalidHoliday(h) ? 'holi-bad' : ''">
+            <input type="date" class="form-control form-control-sm" x-model="h.date" @change="saveHolidays()">
+            <input type="number" min="1" max="60" class="form-control form-control-sm" x-model.number="h.days" @change="saveHolidays()">
+            <input type="text" class="form-control form-control-sm" x-model="h.name" @change="saveHolidays()">
+            <button class="btn btn-sm btn-light text-danger" @click="removeHoliday(i)" aria-label="حذف"><i class="bi bi-trash"></i></button>
+          </div>
+          <small class="text-muted d-block mb-2" x-show="!invalidHoliday(h)" x-text="'ينتهي: ' + formatDate(holEnd(h))"></small>
+          <small class="text-danger d-block mb-2" x-show="invalidHoliday(h)">تاريخ أو اسم أو عدد أيام غير صالح</small>
+        </div>
+      </template>
+
+      <div class="border-top pt-3 mt-2">
+        <div class="holi-row mb-2">
+          <input type="date" class="form-control form-control-sm" x-model="newHoliday.date">
+          <input type="number" min="1" max="60" class="form-control form-control-sm" x-model.number="newHoliday.days" placeholder="أيام">
+          <input type="text" class="form-control form-control-sm" x-model="newHoliday.name" placeholder="اسم الإجازة">
+          <button class="btn btn-sm btn-outline-primary" @click="addHoliday()" aria-label="إضافة"><i class="bi bi-plus-lg"></i></button>
+        </div>
+        <div class="row g-2 mt-2">
+          <div class="col-6"><button class="btn btn-outline-primary w-100" @click="exportHolidays()"><i class="bi bi-download"></i> تصدير الإجازات</button></div>
+          <div class="col-6">
+            <label class="btn btn-outline-primary w-100 mb-0">
+              <i class="bi bi-upload"></i> استيراد
+              <input type="file" accept="application/json,.json" class="d-none" @change="importHolidays($event)">
+            </label>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div class="card-x">
+      <strong class="d-block mb-3"><i class="bi bi-database text-primary"></i> البيانات والنسخ الاحتياطي</strong>
+      <p class="small text-muted">تُحفظ بياناتك على هذا الجهاز تلقائياً. صدّر نسخة كاملة في ملف واحد، واستوردها لاحقاً على جهاز آخر.</p>
+      <button class="btn btn-primary w-100 mb-2" @click="exportData()"><i class="bi bi-cloud-arrow-down"></i> تصدير كل البيانات</button>
+      <label class="btn btn-outline-primary w-100 mb-2">
+        <i class="bi bi-cloud-arrow-up"></i> استيراد ملف نسخة احتياطية
+        <input type="file" accept="application/json,.json" class="d-none" @change="importData($event)">
+      </label>
+      <button class="btn btn-outline-danger w-100" @click="ask('سيتم حذف كل البيانات نهائياً. هل أنت متأكد؟', resetAll, true)">
+        <i class="bi bi-arrow-counterclockwise"></i> إعادة ضبط التطبيق
+      </button>
+    </div>
+  </section>
+
+</main>
+
+<!-- ===== الفوتر ===== -->
+<nav class="bottom-nav no-print">
+  <template x-for="n in NAV" :key="n.id">
+    <button class="bn-btn" :class="view === n.id ? 'active' : ''" @click="go(n.id)">
+      <i :class="'bi ' + n.icon"></i><span x-text="t(n.id)"></span>
+    </button>
+  </template>
+</nav>
+
+</body>
+</html>
